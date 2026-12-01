@@ -80,7 +80,7 @@ type ParticipantApiConfig struct {
 			ExpiresIn time.Duration `json:"expires_in" yaml:"expires_in"`
 		} `json:"participant_user_jwt_config" yaml:"participant_user_jwt_config"`
 		MaxNewUsersPer5Minutes           int            `json:"max_new_users_per_5_minutes" yaml:"max_new_users_per_5_minutes"`
-		MaxProfilesPerUser               int            `json:"max_profiles_per_user" yaml:"max_profiles_per_user"` // including the main profile; 0 or unset means 10
+		MaxProfilesPerUser               int            `json:"max_profiles_per_user" yaml:"max_profiles_per_user"` // including the main profile; unset, 0 or negative means 10
 		EmailContactVerificationTokenTTL time.Duration  `json:"email_contact_verification_token_ttl" yaml:"email_contact_verification_token_ttl"`
 		WeekdayAssignationWeights        map[string]int `json:"weekday_assignation_weights" yaml:"weekday_assignation_weights"`
 		BlockedPasswordsFilePath         string         `json:"blocked_passwords_file_path" yaml:"blocked_passwords_file_path"`

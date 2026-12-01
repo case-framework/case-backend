@@ -124,8 +124,8 @@ func TestUpdateProfileAliasValidation(t *testing.T) {
 
 func TestMaxProfilesDefaultsWhenUnset(t *testing.T) {
 	for _, tc := range []struct{ configured, want int }{
-		{0, DEFAULT_MAX_PROFILES_PER_USER},
-		{-1, DEFAULT_MAX_PROFILES_PER_USER},
+		{0, 10},
+		{-1, 10},
 		{3, 3},
 		{15, 15},
 	} {

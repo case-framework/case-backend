@@ -113,7 +113,7 @@ user_management_config:
   max_new_users_per_5_minutes: 10
 
   # Maximum number of profiles per account, including the main profile.
-  # Returned to clients as `maxProfiles` by GET /v1/user. Defaults to 10 if unset or 0.
+  # Returned to clients as `maxProfiles` by GET /v1/user. Defaults to 10 if unset, 0 or negative.
   max_profiles_per_user: 10
 
   # Email verification settings
