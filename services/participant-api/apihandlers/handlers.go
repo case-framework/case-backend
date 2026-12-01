@@ -30,6 +30,7 @@ type HttpEndpoints struct {
 	globalStudySecret     string
 	filestorePath         string
 	maxNewUsersPer5Minute int
+	maxProfilesPerUser    int
 	ttls                  TTLs
 }
 
@@ -43,6 +44,7 @@ func NewHTTPHandler(
 	globalStudySecret string,
 	filestorePath string,
 	maxNewUsersPer5Minute int,
+	maxProfilesPerUser int,
 	ttls TTLs,
 ) *HttpEndpoints {
 	return &HttpEndpoints{
@@ -55,6 +57,7 @@ func NewHTTPHandler(
 		globalStudySecret:     globalStudySecret,
 		filestorePath:         filestorePath,
 		maxNewUsersPer5Minute: maxNewUsersPer5Minute,
+		maxProfilesPerUser:    maxProfilesPerUser,
 		ttls:                  ttls,
 	}
 }

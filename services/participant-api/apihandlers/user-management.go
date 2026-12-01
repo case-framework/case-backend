@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	MAX_PROFILES_ALLOWED                          = 6
+	DEFAULT_MAX_PROFILES_PER_USER                 = 10
 	MAX_PHONE_NUMBER_VERIFICATION_REQUEST_PER_24H = 10
 )
 
@@ -57,6 +57,14 @@ func (h *HttpEndpoints) AddUserManagementAPI(rg *gin.RouterGroup) {
 	rg.POST("/unsubscribe-newsletter", mw.RequirePayload(), h.unsubscribeNewsletter)
 }
 
+// maxProfiles returns how many profiles (including the main profile) an account may have.
+func (h *HttpEndpoints) maxProfiles() int {
+	if h.maxProfilesPerUser <= 0 {
+		return DEFAULT_MAX_PROFILES_PER_USER
+	}
+	return h.maxProfilesPerUser
+}
+
 func (h *HttpEndpoints) getUser(c *gin.Context) {
 	token := c.MustGet("validatedToken").(*jwthandling.ParticipantUserClaims)
 
@@ -67,7 +75,7 @@ func (h *HttpEndpoints) getUser(c *gin.Context) {
 	}
 	user.Account.Password = ""
 
-	c.JSON(http.StatusOK, gin.H{"user": user})
+	c.JSON(http.StatusOK, gin.H{"user": user, "maxProfiles": h.maxProfiles()})
 }
 
 func (h *HttpEndpoints) updatePreferredLanguageHandl(c *gin.Context) {
@@ -154,7 +162,7 @@ func (h *HttpEndpoints) addNewProfileHandl(c *gin.Context) {
 		return
 	}
 
-	if len(user.Profiles) >= MAX_PROFILES_ALLOWED {
+	if len(user.Profiles) >= h.maxProfiles() {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "reached profile limit"})
 		return
 	}
