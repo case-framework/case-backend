@@ -121,3 +121,17 @@ func TestUpdateProfileAliasValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestMaxProfilesDefaultsWhenUnset(t *testing.T) {
+	for _, tc := range []struct{ configured, want int }{
+		{0, 10},
+		{-1, 10},
+		{3, 3},
+		{15, 15},
+	} {
+		h := &HttpEndpoints{maxProfilesPerUser: tc.configured}
+		if got := h.maxProfiles(); got != tc.want {
+			t.Fatalf("maxProfiles() with config %d = %d, want %d", tc.configured, got, tc.want)
+		}
+	}
+}

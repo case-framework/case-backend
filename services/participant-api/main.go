@@ -43,6 +43,7 @@ func main() {
 		conf.StudyConfigs.GlobalSecret,
 		conf.FilestorePath,
 		conf.UserManagementConfig.MaxNewUsersPer5Minutes,
+		conf.UserManagementConfig.MaxProfilesPerUser,
 		apihandlers.TTLs{
 			AccessToken:                   conf.UserManagementConfig.ParticipantUserJWTConfig.ExpiresIn,
 			EmailContactVerificationToken: conf.UserManagementConfig.EmailContactVerificationTokenTTL,
