@@ -408,9 +408,14 @@ func (h *HttpEndpoints) getTempTokenInfo(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_INVITATION,
 		},
 	)
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -460,9 +465,14 @@ func (h *HttpEndpoints) loginWithTempToken(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_INACTIVE_USER_NOTIFICATION,
 		},
 	)
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -843,9 +853,14 @@ func (h *HttpEndpoints) verifyEmail(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_INVITATION,
 		},
 	)
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -996,6 +1011,11 @@ func (h *HttpEndpoints) verifyOTP(c *gin.Context) {
 		token.Subject,
 		code,
 	)
+	if err != nil && !errors.Is(err, usermanagement.ErrInvalidOTP) {
+		slog.Error("failed to verify OTP", slog.String("error", err.Error()), slog.String("instanceID", token.InstanceID), slog.String("userID", token.Subject))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		return
+	}
 	if err != nil {
 		slog.Warn("failed to verify OTP", slog.String("error", err.Error()), slog.String("instanceID", token.InstanceID), slog.String("userID", token.Subject))
 		if err := h.userDBConn.AddFailedOtpAttempt(token.InstanceID, token.Subject); err != nil {

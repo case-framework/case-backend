@@ -10,6 +10,7 @@ import (
 	emailsending "github.com/case-framework/case-backend/pkg/messaging/email-sending"
 	userTypes "github.com/case-framework/case-backend/pkg/user-management/types"
 	umUtils "github.com/case-framework/case-backend/pkg/user-management/utils"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func (h *HttpEndpoints) isInstanceAllowed(instanceID string) bool {
@@ -117,13 +118,20 @@ func randomWait(minTimeSec int, maxTimeSec int) {
 	time.Sleep(time.Duration(rand.Intn(maxTimeSec-minTimeSec)+minTimeSec) * time.Second)
 }
 
+// errInvalidTempToken means the temp token does not exist, has expired or has the wrong purpose.
+var errInvalidTempToken = errors.New("invalid temp token")
+
 func (h *HttpEndpoints) validateTempToken(token string, purposes []string) (tt userTypes.TempToken, err error) {
 	tokenInfos, err := h.globalInfosDBConn.GetTempToken(token)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		err = fmt.Errorf("%w: token not found", errInvalidTempToken)
+		return
+	}
 	if err != nil {
 		return
 	}
 	if tokenInfos.Expiration.Before(time.Now()) {
-		err = errors.New("token expired")
+		err = fmt.Errorf("%w: token expired", errInvalidTempToken)
 		return
 	}
 	for _, purpose := range purposes {
@@ -131,7 +139,7 @@ func (h *HttpEndpoints) validateTempToken(token string, purposes []string) (tt u
 			return tokenInfos, nil
 		}
 	}
-	err = fmt.Errorf("wrong token purpose: %s", tokenInfos.Purpose)
+	err = fmt.Errorf("%w: wrong token purpose: %s", errInvalidTempToken, tokenInfos.Purpose)
 	return
 }
 
