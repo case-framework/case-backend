@@ -118,10 +118,15 @@ func (h *HttpEndpoints) getPasswordResetInfos(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_PASSWORD_RESET,
 			userTypes.TOKEN_PURPOSE_INVITATION,
 		})
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		randomWait(5, 10)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -171,10 +176,15 @@ func (h *HttpEndpoints) resetPassword(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_PASSWORD_RESET,
 			userTypes.TOKEN_PURPOSE_INVITATION,
 		})
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		randomWait(5, 10)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 

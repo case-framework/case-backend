@@ -3,6 +3,7 @@ package apihandlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +12,11 @@ import (
 	"time"
 
 	"github.com/case-framework/case-backend/pkg/db"
+	globalinfos "github.com/case-framework/case-backend/pkg/db/global-infos"
 	participantuser "github.com/case-framework/case-backend/pkg/db/participant-user"
 	jwthandling "github.com/case-framework/case-backend/pkg/jwt-handling"
+	usermanagement "github.com/case-framework/case-backend/pkg/user-management"
+	userTypes "github.com/case-framework/case-backend/pkg/user-management/types"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"go.mongodb.org/mongo-driver/bson"
@@ -169,5 +173,121 @@ func TestUserLookupResponses(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTempTokenValidationErrors(t *testing.T) {
+	uri := os.Getenv("CASE_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("set CASE_TEST_MONGO_URI to run MongoDB integration tests")
+	}
+	ctx := context.Background()
+	prefix := "temptoken_http_test_" + primitive.NewObjectID().Hex()
+	service, err := globalinfos.NewGlobalInfosDBService(db.DBConfig{URI: uri, Timeout: 5, DBNamePrefix: prefix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = service.DBClient.Database(prefix + "global-infos").Drop(ctx)
+		_ = service.DBClient.Disconnect(ctx)
+	})
+	disconnected, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = disconnected.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	valid, err := service.AddTempToken(userTypes.TempToken{Purpose: userTypes.TOKEN_PURPOSE_SURVEY_LOGIN, Expiration: time.Now().Add(time.Hour), InstanceID: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := service.AddTempToken(userTypes.TempToken{Purpose: userTypes.TOKEN_PURPOSE_SURVEY_LOGIN, Expiration: time.Now().Add(-time.Minute), InstanceID: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPurpose, err := service.AddTempToken(userTypes.TempToken{Purpose: userTypes.TOKEN_PURPOSE_PASSWORD_RESET, Expiration: time.Now().Add(time.Hour), InstanceID: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	purposes := []string{userTypes.TOKEN_PURPOSE_SURVEY_LOGIN}
+	h := &HttpEndpoints{globalInfosDBConn: service}
+	if _, err := h.validateTempToken(valid, purposes); err != nil {
+		t.Fatalf("valid token rejected: %v", err)
+	}
+	for name, token := range map[string]string{"unknown": "unknown", "expired": expired, "wrong purpose": otherPurpose} {
+		if _, err := h.validateTempToken(token, purposes); !errors.Is(err, errInvalidTempToken) {
+			t.Fatalf("%s token: got %v, want errInvalidTempToken", name, err)
+		}
+	}
+
+	h.globalInfosDBConn = &globalinfos.GlobalInfosDBService{DBClient: disconnected}
+	if _, err := h.validateTempToken(valid, purposes); err == nil || errors.Is(err, errInvalidTempToken) {
+		t.Fatalf("db error: got %v, want a non-validation error", err)
+	}
+
+	// a DB failure while validating the temp token must not look like a bad token
+	for _, tc := range []struct {
+		name, token string
+		dbError     bool
+		status      int
+		message     string
+	}{
+		{"unknown token", "unknown", false, http.StatusBadRequest, "invalid token"},
+		{"db error", valid, true, http.StatusInternalServerError, "internal server error"},
+	} {
+		t.Run("loginWithTempToken/"+tc.name, func(t *testing.T) {
+			h := &HttpEndpoints{globalInfosDBConn: service}
+			if tc.dbError {
+				h.globalInfosDBConn = &globalinfos.GlobalInfosDBService{DBClient: disconnected}
+			}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/auth/login-with-temptoken", strings.NewReader(`{"tempToken":"`+tc.token+`","password":"secret"}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			h.loginWithTempToken(c)
+			if recorder.Code != tc.status {
+				t.Fatalf("status %d; body: %s", recorder.Code, recorder.Body.String())
+			}
+			var body map[string]string
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != tc.message {
+				t.Fatalf("unexpected response %s", recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestVerifyOTPDatabaseError(t *testing.T) {
+	uri := os.Getenv("CASE_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("set CASE_TEST_MONGO_URI to run MongoDB integration tests")
+	}
+	ctx := context.Background()
+	disconnected, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = disconnected.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	userDBConn := &participantuser.ParticipantUserDBService{DBClient: disconnected, InstanceIDs: []string{"test"}}
+	usermanagement.Init(userDBConn, nil)
+	t.Cleanup(func() { usermanagement.Init(nil, nil) })
+
+	h := &HttpEndpoints{userDBConn: userDBConn}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set("validatedToken", &jwthandling.ParticipantUserClaims{InstanceID: "test", RegisteredClaims: jwt.RegisteredClaims{Subject: primitive.NewObjectID().Hex()}})
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"code":"123456"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.verifyOTP(c)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d; body: %s", recorder.Code, recorder.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != "internal server error" {
+		t.Fatalf("unexpected response %s", recorder.Body.String())
 	}
 }

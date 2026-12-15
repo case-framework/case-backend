@@ -11,12 +11,16 @@ import (
 	"github.com/case-framework/case-backend/pkg/messaging/sms"
 	userTypes "github.com/case-framework/case-backend/pkg/user-management/types"
 	"github.com/case-framework/case-backend/pkg/user-management/utils"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 const (
 	MAX_OTP_ATTEMPTS = 10
 	OTP_LENGTH       = 6
 )
+
+// ErrInvalidOTP means the code does not exist for the user or has expired.
+var ErrInvalidOTP = errors.New("invalid OTP")
 
 var (
 	pUserDBService        *userDB.ParticipantUserDBService
@@ -150,12 +154,15 @@ func VerifyOTP(
 	code string,
 ) (*userTypes.OTP, error) {
 	otp, err := pUserDBService.FindOTP(instanceID, userID, code)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, fmt.Errorf("%w: code not found", ErrInvalidOTP)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	if otp.CreatedAt.Before(time.Now().Add(-userDB.OTP_TTL * time.Second)) {
-		return nil, errors.New("OTP has expired")
+		return nil, fmt.Errorf("%w: code has expired", ErrInvalidOTP)
 	}
 
 	err = pUserDBService.DeleteOTP(instanceID, userID, code)

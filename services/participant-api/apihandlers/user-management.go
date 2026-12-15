@@ -1,6 +1,7 @@
 package apihandlers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -687,9 +688,14 @@ func (h *HttpEndpoints) unsubscribeNewsletter(c *gin.Context) {
 			userTypes.TOKEN_PURPOSE_UNSUBSCRIBE_NEWSLETTER,
 		},
 	)
-	if err != nil {
-		slog.Error("invalid token", slog.String("error", err.Error()))
+	if errors.Is(err, errInvalidTempToken) {
+		slog.Warn("invalid token", slog.String("error", err.Error()))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to validate temp token", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
