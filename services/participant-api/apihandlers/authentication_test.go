@@ -17,6 +17,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func TestRefreshTokenResponses(t *testing.T) {
@@ -104,5 +106,68 @@ func TestRefreshTokenResponses(t *testing.T) {
 				t.Fatalf("unexpected response %s", recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestUserLookupResponses(t *testing.T) {
+	uri := os.Getenv("CASE_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("set CASE_TEST_MONGO_URI to run MongoDB integration tests")
+	}
+	ctx := context.Background()
+	prefix := "user_lookup_http_test_" + primitive.NewObjectID().Hex()
+	service, err := participantuser.NewParticipantUserDBService(db.DBConfig{URI: uri, Timeout: 5, DBNamePrefix: prefix, InstanceIDs: []string{"test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = service.DBClient.Database(prefix + "test_users").Drop(ctx)
+		_ = service.DBClient.Disconnect(ctx)
+	})
+	disconnected, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = disconnected.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, endpoint := range []struct {
+		name, payload string
+		handler       func(h *HttpEndpoints) gin.HandlerFunc
+	}{
+		{"refreshToken", `{"refreshToken":"token"}`, func(h *HttpEndpoints) gin.HandlerFunc { return h.refreshToken }},
+		{"validateToken", `{}`, func(h *HttpEndpoints) gin.HandlerFunc { return h.validateToken }},
+		{"resendEmailVerification", `{"email":"user@example.com"}`, func(h *HttpEndpoints) gin.HandlerFunc { return h.resendEmailVerification }},
+	} {
+		for _, tc := range []struct {
+			name    string
+			dbError bool
+			status  int
+			message string
+		}{
+			{"deleted user", false, http.StatusUnauthorized, "invalid token"},
+			{"db error", true, http.StatusInternalServerError, "internal server error"},
+		} {
+			t.Run(endpoint.name+"/"+tc.name, func(t *testing.T) {
+				h := &HttpEndpoints{userDBConn: service}
+				if tc.dbError {
+					h.userDBConn = &participantuser.ParticipantUserDBService{DBClient: disconnected, InstanceIDs: []string{"test"}}
+				}
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Set("validatedToken", &jwthandling.ParticipantUserClaims{InstanceID: "test", RegisteredClaims: jwt.RegisteredClaims{Subject: primitive.NewObjectID().Hex()}})
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/auth/"+endpoint.name, strings.NewReader(endpoint.payload))
+				c.Request.Header.Set("Content-Type", "application/json")
+				endpoint.handler(h)(c)
+				if recorder.Code != tc.status {
+					t.Fatalf("status %d; body: %s", recorder.Code, recorder.Body.String())
+				}
+				var body map[string]string
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != tc.message {
+					t.Fatalf("unexpected response %s", recorder.Body.String())
+				}
+			})
+		}
 	}
 }
