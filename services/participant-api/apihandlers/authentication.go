@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	userTypes "github.com/case-framework/case-backend/pkg/user-management/types"
 )
@@ -482,9 +483,14 @@ func (h *HttpEndpoints) loginWithTempToken(c *gin.Context) {
 	}
 
 	user, err := h.userDBConn.GetUser(tokenInfos.InstanceID, tokenInfos.UserID)
-	if err != nil {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		slog.Warn("user not found", slog.String("subject", tokenInfos.UserID), slog.String("instanceID", tokenInfos.InstanceID), slog.String("error", err.Error()))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to get user", slog.String("error", err.Error()), slog.String("subject", tokenInfos.UserID), slog.String("instanceID", tokenInfos.InstanceID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -594,9 +600,14 @@ func (h *HttpEndpoints) refreshToken(c *gin.Context) {
 
 	// check if user still exists
 	user, err := h.userDBConn.GetUser(token.InstanceID, token.Subject)
-	if err != nil {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		slog.Warn("user not found", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to get user", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -615,8 +626,14 @@ func (h *HttpEndpoints) refreshToken(c *gin.Context) {
 		req.RefreshToken,
 		newRenewToken,
 	)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// missing, expired, or reused after the grace period: the client must sign in again
+		slog.Warn("renew token not found or expired", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
 	if err != nil {
-		slog.Error("failed to find and update renew token", slog.String("error", err.Error()), slog.String("instanceID", token.InstanceID), slog.String("renewToken", req.RefreshToken))
+		slog.Error("failed to find and update renew token", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
@@ -691,9 +708,14 @@ func (h *HttpEndpoints) validateToken(c *gin.Context) {
 
 	// check if user still exists
 	_, err := h.userDBConn.GetUser(token.InstanceID, token.Subject)
-	if err != nil {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		slog.Warn("user not found", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to get user", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -713,9 +735,14 @@ func (h *HttpEndpoints) resendEmailVerification(c *gin.Context) {
 	}
 
 	user, err := h.userDBConn.GetUser(token.InstanceID, token.Subject)
-	if err != nil {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		slog.Warn("user not found", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to get user", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
@@ -981,10 +1008,15 @@ func (h *HttpEndpoints) verifyOTP(c *gin.Context) {
 
 	// check if user still exists
 	user, err := h.userDBConn.GetUser(token.InstanceID, token.Subject)
-	if err != nil {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		slog.Warn("user not found", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
 		randomWait(5, 10)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
+	if err != nil {
+		slog.Error("failed to get user", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}
 
