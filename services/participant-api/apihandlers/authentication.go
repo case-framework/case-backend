@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	userTypes "github.com/case-framework/case-backend/pkg/user-management/types"
 )
@@ -615,8 +616,14 @@ func (h *HttpEndpoints) refreshToken(c *gin.Context) {
 		req.RefreshToken,
 		newRenewToken,
 	)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// missing, expired, or reused after the grace period: the client must sign in again
+		slog.Warn("renew token not found or expired", slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return
+	}
 	if err != nil {
-		slog.Error("failed to find and update renew token", slog.String("error", err.Error()), slog.String("instanceID", token.InstanceID), slog.String("renewToken", req.RefreshToken))
+		slog.Error("failed to find and update renew token", slog.String("error", err.Error()), slog.String("subject", token.Subject), slog.String("instanceID", token.InstanceID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 		return
 	}

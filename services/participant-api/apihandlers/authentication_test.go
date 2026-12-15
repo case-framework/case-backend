@@ -1,0 +1,108 @@
+package apihandlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/case-framework/case-backend/pkg/db"
+	participantuser "github.com/case-framework/case-backend/pkg/db/participant-user"
+	jwthandling "github.com/case-framework/case-backend/pkg/jwt-handling"
+	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+)
+
+func TestRefreshTokenResponses(t *testing.T) {
+	uri := os.Getenv("CASE_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("set CASE_TEST_MONGO_URI to run MongoDB integration tests")
+	}
+	ctx := context.Background()
+	prefix := "renew_http_test_" + primitive.NewObjectID().Hex()
+	service, err := participantuser.NewParticipantUserDBService(db.DBConfig{URI: uri, Timeout: 5, DBNamePrefix: prefix, InstanceIDs: []string{"test", "dberror"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = service.DBClient.Database(prefix + "test_users").Drop(ctx)
+		_ = service.DBClient.Database(prefix + "dberror_users").Drop(ctx)
+		_ = service.DBClient.Disconnect(ctx)
+	})
+
+	// Every update of a renew token in this instance fails document validation:
+	// a real DB error that must still be answered with 500.
+	if err = service.DBClient.Database(prefix+"dberror_users").RunCommand(ctx, bson.D{
+		{Key: "create", Value: "renewTokens"},
+		{Key: "validator", Value: bson.M{"nextToken": bson.M{"$exists": false}}},
+	}).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	userID := primitive.NewObjectID()
+	for _, instanceID := range []string{"test", "dberror"} {
+		if _, err = service.DBClient.Database(prefix+instanceID+"_users").Collection("users").InsertOne(ctx, bson.M{"_id": userID, "account": bson.M{"accountID": "user@example.com"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renewTokens := service.DBClient.Database(prefix + "test_users").Collection("renewTokens")
+	if _, err = renewTokens.InsertMany(ctx, []any{
+		bson.M{"userID": userID.Hex(), "renewToken": "valid", "expiresAt": time.Now().Add(time.Hour)},
+		bson.M{"userID": userID.Hex(), "renewToken": "expired", "expiresAt": time.Now().Add(-time.Minute)},
+		// already used, and its grace period is over
+		bson.M{"userID": userID.Hex(), "renewToken": "reused", "nextToken": "next", "expiresAt": time.Now().Add(-time.Second)},
+		bson.M{"userID": primitive.NewObjectID().Hex(), "renewToken": "other-user", "expiresAt": time.Now().Add(time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.DBClient.Database(prefix+"dberror_users").Collection("renewTokens").InsertOne(ctx, bson.M{"userID": userID.Hex(), "renewToken": "valid", "expiresAt": time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &HttpEndpoints{userDBConn: service, tokenSignKey: "test-sign-key", ttls: TTLs{AccessToken: time.Minute}}
+	for _, tc := range []struct {
+		name, instanceID, renewToken string
+		status                       int
+		message                      string
+	}{
+		{"valid", "test", "valid", http.StatusOK, ""},
+		{"unknown", "test", "unknown", http.StatusUnauthorized, "invalid token"},
+		{"expired", "test", "expired", http.StatusUnauthorized, "invalid token"},
+		{"reused after grace period", "test", "reused", http.StatusUnauthorized, "invalid token"},
+		{"other user's token", "test", "other-user", http.StatusUnauthorized, "invalid token"},
+		{"db error", "dberror", "valid", http.StatusInternalServerError, "internal server error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Set("validatedToken", &jwthandling.ParticipantUserClaims{InstanceID: tc.instanceID, RegisteredClaims: jwt.RegisteredClaims{Subject: userID.Hex()}})
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/auth/token/renew", strings.NewReader(`{"refreshToken":"`+tc.renewToken+`"}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			h.refreshToken(c)
+			if recorder.Code != tc.status {
+				t.Fatalf("status %d; body: %s", recorder.Code, recorder.Body.String())
+			}
+			if tc.status == http.StatusOK {
+				var body struct {
+					Token struct {
+						RefreshToken string `json:"refreshToken"`
+					} `json:"token"`
+				}
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body.Token.RefreshToken == "" || body.Token.RefreshToken == tc.renewToken {
+					t.Fatalf("unexpected response %s", recorder.Body.String())
+				}
+				return
+			}
+			var body map[string]string
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != tc.message {
+				t.Fatalf("unexpected response %s", recorder.Body.String())
+			}
+		})
+	}
+}

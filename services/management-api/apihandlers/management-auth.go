@@ -1,6 +1,7 @@
 package apihandlers
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,6 +10,8 @@ import (
 	mUserDB "github.com/case-framework/case-backend/pkg/db/management-user"
 	jwthandling "github.com/case-framework/case-backend/pkg/jwt-handling"
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	pc "github.com/case-framework/case-backend/pkg/permission-checker"
 )
@@ -221,8 +224,14 @@ func (h *HttpEndpoints) getRenewToken(c *gin.Context) {
 
 	token := c.MustGet("validatedToken").(*jwthandling.ManagementUserClaims)
 	existingSession, err := h.muDBConn.GetSession(token.InstanceID, sessionID)
+	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, primitive.ErrInvalidHex) {
+		// unknown or malformed session ID: the client must sign in again
+		slog.Warn("session not found", slog.String("userID", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
+		return
+	}
 	if err != nil {
-		slog.Debug("could not get session", slog.String("error", err.Error()))
+		slog.Error("could not get session", slog.String("error", err.Error()), slog.String("userID", token.Subject), slog.String("instanceID", token.InstanceID))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get session"})
 		return
 	}
