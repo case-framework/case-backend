@@ -29,7 +29,10 @@ func TestGetRenewTokenResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = service.DBClient.Database(prefix + "test_users").Drop(ctx); _ = service.DBClient.Disconnect(ctx) })
+	t.Cleanup(func() {
+		_ = service.DBClient.Database(prefix + "test_users").Drop(ctx)
+		_ = service.DBClient.Disconnect(ctx)
+	})
 	disconnected, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +60,7 @@ func TestGetRenewTokenResponses(t *testing.T) {
 		{"own session", session.ID.Hex(), false, http.StatusOK, "renewToken", "renew-token"},
 		{"unknown session", primitive.NewObjectID().Hex(), false, http.StatusUnauthorized, "error", "invalid session"},
 		{"malformed session ID", "not-an-object-id", false, http.StatusUnauthorized, "error", "invalid session"},
+		{"24-character non-hex session ID", "0123456789abcdef0123456g", false, http.StatusUnauthorized, "error", "invalid session"},
 		{"other user's session", otherSession.ID.Hex(), false, http.StatusForbidden, "error", "user not allowed to get renew token"},
 		{"db error", session.ID.Hex(), true, http.StatusInternalServerError, "error", "could not get session"},
 	} {

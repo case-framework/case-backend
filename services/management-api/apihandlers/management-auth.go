@@ -223,9 +223,14 @@ func (h *HttpEndpoints) getRenewToken(c *gin.Context) {
 	}
 
 	token := c.MustGet("validatedToken").(*jwthandling.ManagementUserClaims)
+	if _, err := primitive.ObjectIDFromHex(sessionID); err != nil {
+		slog.Warn("invalid session ID", slog.String("userID", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
+		return
+	}
 	existingSession, err := h.muDBConn.GetSession(token.InstanceID, sessionID)
-	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, primitive.ErrInvalidHex) {
-		// unknown or malformed session ID: the client must sign in again
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// unknown session ID: the client must sign in again
 		slog.Warn("session not found", slog.String("userID", token.Subject), slog.String("instanceID", token.InstanceID), slog.String("error", err.Error()))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
 		return
