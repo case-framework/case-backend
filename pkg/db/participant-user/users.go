@@ -204,11 +204,13 @@ func (dbService *ParticipantUserDBService) SaveFailedLoginAttempt(instanceID str
 	}
 
 	filter := bson.M{"_id": _id}
-	update := bson.M{
-		"$push": bson.M{
-			"account.failedLoginAttempts": time.Now().Unix(),
-		},
-	}
+	// New accounts store null here until their first login, which $push rejects.
+	update := mongo.Pipeline{bson.D{{Key: "$set", Value: bson.M{
+		"account.failedLoginAttempts": bson.M{"$concatArrays": bson.A{
+			bson.M{"$ifNull": bson.A{"$account.failedLoginAttempts", bson.A{}}},
+			bson.A{time.Now().Unix()},
+		}},
+	}}}}
 	_, err = dbService.collectionParticipantUsers(instanceID).UpdateOne(ctx, filter, update)
 	return err
 }
